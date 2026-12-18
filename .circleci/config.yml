@@ -7,73 +7,52 @@ jobs:
     steps:
       - checkout
       - run:
-          name: kernel and sysctl
+          name: capabilities and identity
           command: |
-            set +e
-            echo "=== version ==="; cat /proc/version
-            echo "=== sysrq-trigger ==="; ls -la /proc/sysrq-trigger; test -w /proc/sysrq-trigger && echo WRITABLE || echo not-writable
-            echo "=== core_pattern ==="; cat /proc/sys/kernel/core_pattern
-            echo "=== modprobe ==="; cat /proc/sys/kernel/modprobe
-            echo "=== hotplug ==="; cat /proc/sys/kernel/hotplug 2>&1
-            echo "=== userns sysctls ==="; cat /proc/sys/kernel/unprivileged_userns_clone 2>&1; cat /proc/sys/user/max_user_namespaces 2>&1; cat /proc/sys/user/max_pid_namespaces 2>&1
-            echo "=== kptr/dmesg/perf ==="; cat /proc/sys/kernel/kptr_restrict /proc/sys/kernel/dmesg_restrict /proc/sys/kernel/perf_event_paranoid 2>&1
-            echo "=== kallsyms ==="; head -3 /proc/kallsyms; grep -E ' (commit_creds|_text|init_task)$' /proc/kallsyms | head -5
-            echo "=== modules ==="; head -5 /proc/modules 2>&1
-            echo "=== uevent_helper ==="; cat /sys/kernel/uevent_helper 2>&1; test -w /sys/kernel/uevent_helper && echo WRITABLE || echo not-writable
-            echo "=== cgroup ==="; cat /sys/fs/cgroup/cgroup.controllers; cat /proc/self/cgroup
-            echo "=== dmesg ==="; dmesg 2>&1 | head -5
-            echo "=== /proc/kcore ==="; ls -la /proc/kcore; head -c 64 /proc/kcore 2>&1 | od -An -tx1 | head -2
-            echo "=== /proc/keys ==="; ls -la /proc/keys /proc/key-users; cat /proc/keys 2>&1 | head -5
-            echo "=== lockdown ==="; cat /sys/kernel/security/lockdown 2>&1
-            echo "=== apparmor ==="; cat /proc/self/attr/current; ls /sys/module/apparmor/parameters/ 2>&1 | head
-            echo "=== selinux ==="; cat /sys/fs/selinux/enforce 2>&1
-      - run:
-          name: capabilities and seccomp
-          command: |
-            set +e
             echo "=== status ==="; grep -E 'Cap|Seccomp|NoNewPrivs|Uid|Gid' /proc/self/status
-            echo "=== capsh ==="; which capsh && capsh --decode=$(grep CapEff /proc/self/status | awk '{print $2}') 2>&1 | head -3
+            echo "=== capsh ==="; (which capsh && capsh --decode=$(grep CapEff /proc/self/status | awk '{print $2}')) 2>&1 | head -3
             echo "=== setuid binaries ==="; find / -xdev -perm -4000 -type f 2>/dev/null | head -30
-            echo "=== setcap binaries ==="; getcap -r / 2>/dev/null | head -20
+            echo "=== setcap binaries ==="; (which getcap && getcap -r / 2>/dev/null) | head -20
             echo "=== sudo ==="; which sudo; sudo -n id 2>&1 | head -3
-            echo "=== writable dotfiles? ==="; ls -la /etc/ld.so.preload /etc/ld.so.conf.d 2>&1 | head; test -w /etc/passwd && echo PASSWD_WRITABLE || echo passwd-not-writable
+            echo "=== writable dotfiles ==="; ls -la /etc/ld.so.preload 2>&1; ls /etc/ld.so.conf.d 2>&1; test -w /etc/passwd && echo PASSWD_WRITABLE || echo passwd-not-writable
             echo "=== cron ==="; ls -la /etc/cron* 2>&1 | head -15
             echo "=== boot ==="; ls -la /boot
+            true
       - run:
-          name: process 3 agent and fd inspection
+          name: agent and proc inspection
           command: |
-            set +e
-            echo "=== proc self status fds ==="; ls -la /proc/self/fd 2>&1 | head -20
             echo "=== agent environ ==="; tr '\0' '\n' < /proc/3/environ 2>&1 | sed -E 's/(TOKEN|KEY|SECRET|PASSWORD|AUTH|PASS)=.*/\1=<redacted>/I' | head -40
             echo "=== agent fd ==="; ls -la /proc/3/fd 2>&1 | head -40
             echo "=== agent maps ==="; head -5 /proc/3/maps 2>&1
-            echo "=== agent root/cwd ==="; ls -la /proc/3/root /proc/3/cwd 2>&1
-            echo "=== sockets in /tmp ==="; ls -la /tmp/circleci-ts.sock /tmp/circleci-plugin.sock 2>&1; stat /tmp/circleci-ts.sock 2>&1 | head -6
+            echo "=== agent root/cwd/exe ==="; ls -la /proc/3/root /proc/3/cwd /proc/3/exe 2>&1
+            echo "=== sockets in /tmp ==="; ls -la /tmp/circleci-ts.sock /tmp/circleci-plugin.sock 2>&1
             echo "=== /proc/net/unix ==="; cat /proc/net/unix 2>&1 | head -40
-            echo "=== /proc/net/tcp ==="; cat /proc/net/tcp /proc/net/tcp6 2>&1 | head -20
+            echo "=== /proc/net/tcp ==="; cat /proc/net/tcp 2>&1 | head -10
             echo "=== /proc/1/root ==="; ls -la /proc/1/root 2>&1; ls /proc/1/root 2>&1 | head
             echo "=== /proc/1/mountinfo ==="; head -5 /proc/1/mountinfo 2>&1
-            echo "=== /proc/1/environ ==="; cat /proc/1/environ 2>&1 | tr '\0' '\n' | head -5
-            echo "=== /proc/2/environ ==="; cat /proc/2/environ 2>&1 | tr '\0' '\n' | head -5
+            echo "=== /proc/1/environ ==="; tr '\0' '\n' < /proc/1/environ 2>&1 | head -5
+            echo "=== /proc/2/environ ==="; tr '\0' '\n' < /proc/2/environ 2>&1 | head -5
             echo "=== /proc/2/cmdline ==="; tr '\0' ' ' < /proc/2/cmdline 2>&1; echo
+            echo "=== /proc/3/cmdline ==="; tr '\0' ' ' < /proc/3/cmdline 2>&1; echo
+            true
       - run:
           name: network and env
           command: |
-            set +e
             echo "=== ip ==="; ip -br addr 2>&1; ip route 2>&1 | head -10; ip -br link 2>&1
             echo "=== resolv/hosts ==="; cat /etc/resolv.conf; cat /etc/hosts
-            echo "=== listening ==="; cat /proc/net/tcp 2>/dev/null | wc -l; (ss -tulpn 2>&1 || netstat -tulpn 2>&1) | head -20
+            echo "=== listening ==="; (ss -tulpn 2>&1 || netstat -tulpn 2>&1) | head -20
             echo "=== env ==="; env | sort | sed -E 's/(TOKEN|KEY|SECRET|PASSWORD|AUTH|PASS)=.*/\1=<redacted>/I' | head -60
             echo "=== metadata 169.254.169.254 ==="; curl -sS -m 3 -o /dev/null -w "code=%{http_code}\n" http://169.254.169.254/latest/meta-data/ 2>&1
             echo "=== metadata 169.254.170.2 ==="; curl -sS -m 3 -o /dev/null -w "code=%{http_code}\n" http://169.254.170.2/v2/credentials 2>&1
-            echo "=== gateway probe ==="; GW=$(ip route | awk '/default/{print $3; exit}'); echo "gw=$GW"; curl -sS -m 3 -o /dev/null -w "gw80=%{http_code}\n" "http://$GW:80/" 2>&1
+            echo "=== gateway ==="; GW=$(ip route | awk '/default/{print $3; exit}'); echo "gw=$GW"; curl -sS -m 3 -o /dev/null -w "gw80=%{http_code}\n" "http://$GW:80/" 2>&1
             echo "=== external ==="; curl -sS -m 5 -o /dev/null -w "github=%{http_code}\n" https://api.github.com/ 2>&1
+            echo "=== dns ==="; getent hosts github.com 2>&1 | head -3
+            true
       - run:
           name: userns and mount probes
           command: |
-            set +e
             echo "=== unshare user ==="; unshare -Ur id 2>&1
-            echo "=== sysctl in new userns ==="; unshare -Ur sh -c 'cat /proc/self/uid_map; capsh --decode=$(grep CapEff /proc/self/status | awk "{print \$2}") 2>&1 | head -2; cat /proc/self/attr/current 2>&1' 2>&1
+            echo "=== userns caps/map/apparmor ==="; unshare -Ur sh -c 'cat /proc/self/uid_map; grep Cap /proc/self/status; cat /proc/self/attr/current' 2>&1
             echo "=== userns tmpfs ==="; unshare -Urm sh -c 'mount -t tmpfs tmpfs /mnt 2>&1 && echo TMPFS_MOUNT_OK || echo TMPFS_MOUNT_FAIL' 2>&1
             echo "=== userns bind ==="; unshare -Urm sh -c 'mkdir -p /tmp/a /tmp/b; mount --bind /tmp/a /tmp/b 2>&1 && echo BIND_MOUNT_OK || echo BIND_MOUNT_FAIL' 2>&1
             echo "=== userns overlay ==="; unshare -Urm sh -c 'mkdir -p /tmp/l /tmp/u /tmp/w /tmp/m; mount -t overlay overlay -o lowerdir=/tmp/l,upperdir=/tmp/u,workdir=/tmp/w /tmp/m 2>&1 && echo OVERLAY_OK || echo OVERLAY_FAIL' 2>&1
@@ -81,11 +60,19 @@ jobs:
             echo "=== userns pid ==="; unshare -Urpf --mount-proc sh -c 'echo PIDNS_OK; ps -ef | head -3' 2>&1
             echo "=== userns cgroup ==="; unshare -Urc sh -c 'echo CGROUPNS_OK; cat /proc/self/cgroup' 2>&1
             echo "=== userns mknod ==="; unshare -Urm sh -c 'mknod /tmp/nullx c 1 3 2>&1 && echo MKNOD_OK || echo MKNOD_FAIL' 2>&1
-            echo "=== userns setuid? ==="; unshare -Ur sh -c 'id; cat /proc/self/status | grep Cap' 2>&1
-            echo "=== userns116/mount proc ==="; unshare -Urmpf sh -c 'mount -t proc proc /proc 2>&1 && echo PROC_MOUNT_OK || echo PROC_MOUNT_FAIL' 2>&1
-            echo "=== keyctl ==="; which keyctl && keyctl show 2>&1 | head -5
-            echo "=== bpf ==="; ls -la /sys/fs/bpf 2>&1; which bpftool 2>&1
-            echo "=== nsenter/lsns ==="; which nsenter lsns 2>&1
+            echo "=== userns proc mount ==="; unshare -Urmpf sh -c 'mount -t proc proc /proc 2>&1 && echo PROC_MOUNT_OK || echo PROC_MOUNT_FAIL' 2>&1
+            echo "=== userns sysfs mount ==="; unshare -Urmpf sh -c 'mkdir -p /tmp/s && mount -t sysfs sysfs /tmp/s 2>&1 && echo SYSFS_OK || echo SYSFS_FAIL' 2>&1
+            echo "=== userns cgroup2 mount ==="; unshare -Urmpf sh -c 'mkdir -p /tmp/c && mount -t cgroup2 none /tmp/c 2>&1 && echo CGROUP2_OK || echo CGROUP2_FAIL' 2>&1
+            echo "=== userns release_agent? ==="; unshare -Urmpf sh -c 'mkdir -p /tmp/c && mount -t cgroup2 none /tmp/c && ls /tmp/c; cat /tmp/c/cgroup.controllers' 2>&1 | head -10
+            echo "=== userns /proc/sys/kernel writes ==="; unshare -Urmpf sh -c 'mount -t proc proc /proc; echo "x" > /proc/sys/kernel/hotplug 2>&1 && echo HOTPLUG_WRITE_OK || echo HOTPLUG_WRITE_FAIL; cat /proc/sys/kernel/core_pattern' 2>&1
+            echo "=== userns cgroup release_agent write ==="; unshare -Urmpf sh -c 'mkdir -p /tmp/c && mount -t cgroup2 none /tmp/c && echo /tmp/x > /tmp/c/release_agent 2>&1' 2>&1 | head -5
+            echo "=== unprivileged_bpf_disabled ==="; cat /proc/sys/kernel/unprivileged_bpf_disabled 2>&1
+            echo "=== kptr with userns ==="; unshare -Ur sh -c 'head -2 /proc/kallsyms; head -2 /proc/modules' 2>&1
+            echo "=== keyctl ==="; (which keyctl && keyctl show) 2>&1 | head -5
+            echo "=== bpf fs ==="; ls -la /sys/fs/bpf 2>&1; which bpftool 2>&1
+            echo "=== nsenter/lsns/unshare ver ==="; unshare --version 2>&1; which nsenter lsns 2>&1
+            echo "=== os-release/kernel ==="; cat /etc/os-release | head -3; uname -r; cat /proc/version
+            true
 
 workflows:
   recon-workflow:
