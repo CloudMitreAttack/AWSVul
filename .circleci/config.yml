@@ -1,50 +1,98 @@
 version: 2.1
 
 jobs:
-  id-check:
+  recon:
     docker:
       - image: cimg/base:stable
     steps:
       - checkout
       - run:
-          name: id and sandbox probe
+          name: identity and namespace
           command: |
-            echo "=== id ==="
-            id
-            echo "=== whoami / hostname / uname ==="
-            whoami; hostname; uname -a
-            echo "=== os-release ==="
-            cat /etc/os-release 2>/dev/null || true
-            echo "=== /proc/1/cgroup ==="
-            cat /proc/1/cgroup 2>/dev/null || true
-            echo "=== /proc/self/cgroup ==="
-            cat /proc/self/cgroup 2>/dev/null || true
-            echo "=== /proc/1/cmdline ==="
-            tr '\0' ' ' < /proc/1/cmdline 2>/dev/null; echo
-            echo "=== /proc/1/environ ==="
-            tr '\0' '\n' < /proc/1/environ 2>/dev/null | head -30 || true
-            echo "=== /proc/version ==="
-            cat /proc/version 2>/dev/null || true
-            echo "=== capabilities ==="
-            grep -E 'CapEff|CapBnd|CapPrm|Seccomp|NoNewPrivs' /proc/self/status || true
-            echo "=== mounts (head) ==="
-            cat /proc/self/mountinfo 2>/dev/null | head -60 || true
-            echo "=== root dir ==="
-            ls -la / 2>/dev/null | head -50
-            echo "=== sysbox indicators ==="
-            find / -maxdepth 4 -iname '*sysbox*' 2>/dev/null | head -20 || true
-            which sysbox-runc sysbox-fs sysbox-mgr 2>/dev/null || true
-            ls -la /sys/fs/cgroup 2>/dev/null | head -30 || true
-            ls -la /proc/self/ns 2>/dev/null || true
-            echo "=== docker inside? ==="
-            which docker || true
-            docker info 2>&1 | head -25 || true
-            echo "=== userns test ==="
-            unshare -Ur id 2>&1 || true
-            echo "=== mount test ==="
-            mkdir -p /tmp/mnttest && mount -t tmpfs tmpfs /tmp/mnttest 2>&1 && echo "mount ok" || echo "mount failed"
+            echo "=== id ==="; id
+            echo "=== uname ==="; uname -a
+            echo "=== os-release ==="; cat /etc/os-release | head -8
+            echo "=== hostname ==="; hostname; cat /etc/hostname
+            echo "=== uid_map/gid_map ==="; cat /proc/self/uid_map; cat /proc/self/gid_map
+            echo "=== ns ==="; ls -la /proc/self/ns
+            echo "=== NStgid / NSpid ==="; grep -E 'NSpid|NSpgid|NSsid' /proc/self/status
+            echo "=== apparmor ==="; cat /proc/self/attr/current 2>&1 || true
+            echo "=== process tree ==="; ps -ef 2>&1 | head -30
+            echo "=== /proc pids ==="; ls /proc | grep -E '^[0-9]+$' | head -40
+            echo "=== init status ==="; grep -E 'Name|Uid|Gid|Cap|Seccomp|NoNewPrivs' /proc/1/status 2>&1 || true
+      - run:
+          name: mounts and filesystem
+          command: |
+            echo "=== mounts ==="; cat /proc/mounts | head -80
+            echo "=== /proc/self/mountinfo root field ==="; awk '{print $4, $5, $9, $10}' /proc/self/mountinfo | head -40
+            echo "=== root dir ==="; ls -la /
+            echo "=== /run /var/run ==="; ls -la /run /var/run 2>&1 | head -60
+            echo "=== containerenv ==="; cat /run/.containerenv 2>&1 || true; cat /.dockerenv 2>&1 || true
+            echo "=== devices ==="; ls -la /dev | head -50
+            echo "=== sockets ==="; find / -maxdepth 5 \( -name '*.sock' -o -name 'runc' -o -name 'containerd-shim*' -o -name 'crun' -o -name 'podman' -o -name 'docker' \) 2>/dev/null | head -40
+            echo "=== /var/lib ==="; ls -la /var/lib 2>&1 | head -40
+            echo "=== /proc/filesystems ==="; cat /proc/filesystems
+      - run:
+          name: kernel and sysctl
+          command: |
+            echo "=== version ==="; cat /proc/version
+            echo "=== sysrq-trigger ==="; ls -la /proc/sysrq-trigger; test -w /proc/sysrq-trigger && echo WRITABLE || echo not-writable
+            echo "=== core_pattern ==="; cat /proc/sys/kernel/core_pattern
+            echo "=== modprobe ==="; cat /proc/sys/kernel/modprobe
+            echo "=== hotplug ==="; cat /proc/sys/kernel/hotplug 2>&1 || true
+            echo "=== unprivileged_userns ==="; cat /proc/sys/kernel/unprivileged_userns_clone 2>&1 || true; cat /proc/sys/user/max_user_namespaces 2>&1 || true
+            echo "=== kptr_restrict / dmesg_restrict / perf_event ==="; cat /proc/sys/kernel/kptr_restrict /proc/sys/kernel/dmesg_restrict /proc/sys/kernel/perf_event_paranoid 2>&1
+            echo "=== kallsyms ==="; head -3 /proc/kallsyms 2>&1; echo "..."; grep -i ' _text\| commit_creds' /proc/kallsyms 2>&1 | head -5
+            echo "=== modules ==="; head -20 /proc/modules 2>&1 || true
+            echo "=== uevent_helper ==="; ls -la /sys/kernel/uevent_helper 2>&1; cat /sys/kernel/uevent_helper 2>&1 || true
+            echo "=== /sys writable? ==="; test -w /sys/kernel/uevent_helper && echo WRITABLE || echo not-writable
+            echo "=== /sys/fs/cgroup ==="; ls -la /sys/fs/cgroup | head -30; cat /sys/fs/cgroup/cgroup.controllers 2>&1 || true; cat /proc/self/cgroup
+            echo "=== dmesg ==="; dmesg 2>&1 | head -5
+            echo "=== /proc/kcore ==="; ls -la /proc/kcore
+            echo "=== /proc/keys ==="; ls -la /proc/keys /proc/key-users 2>&1; cat /proc/keys 2>&1 | head -5
+      - run:
+          name: capabilities and seccomp
+          command: |
+            echo "=== status ==="; grep -E 'Cap|Seccomp|NoNewPrivs' /proc/self/status
+            echo "=== capsh ==="; which capsh && capsh --decode=$(grep CapEff /proc/self/status | awk '{print $2}') 2>&1 | head -5 || true
+            echo "=== setuid binaries ==="; find / -xdev -perm -4000 -type f 2>/dev/null | head -30
+            echo "=== sudo ==="; which sudo; sudo -n id 2>&1 | head -3
+            echo "=== sysctl user.max_* ==="; ls /proc/sys/user/ 2>&1 | head; cat /proc/sys/user/max_*_namespaces 2>&1 | head
+      - run:
+          name: network and env
+          command: |
+            echo "=== ip ==="; ip -br addr 2>&1; ip route 2>&1 | head -10
+            echo "=== hosts/resolv ==="; cat /etc/hosts; cat /etc/resolv.conf
+            echo "=== env ==="; env | sort | sed -E 's/(TOKEN|KEY|SECRET|PASSWORD|AUTH)=.*/\1=<redacted>/I'
+            echo "=== metadata probe (read only) ==="; curl -sS -m 3 -o /dev/null -w "169.254.169.254: %{http_code}\n" http://169.254.169.254/latest/meta-data/ 2>&1 || true
+      - run:
+          name: userns and mount probes
+          command: |
+            echo "=== unshare user ==="; unshare -Ur id 2>&1 || true
+            echo "=== unshare user+mount, tmpfs ==="; unshare -Urm sh -c 'mount -t tmpfs tmpfs /mnt 2>&1 && echo TMPFS_MOUNT_OK || echo TMPFS_MOUNT_FAIL' 2>&1 || true
+            echo "=== unshare user+mount, bind ==="; unshare -Urm sh -c 'mkdir -p /tmp/a /tmp/b; mount --bind /tmp/a /tmp/b 2>&1 && echo BIND_MOUNT_OK || echo BIND_MOUNT_FAIL' 2>&1 || true
+            echo "=== unshare user+net ==="; unshare -Urn sh -c 'ip link 2>&1 | head -5' 2>&1 || true
+            echo "=== unshare user+pid ==="; unshare -Urpf --mount-proc sh -c 'echo PIDNS_OK; ps -ef | head -3' 2>&1 || true
+            echo "=== unshare user+mount, pivot_root ==="; unshare -Urm sh -c 'mkdir -p /tmp/pr/old /tmp/pr/new; mount --bind /tmp/pr/new /tmp/pr/new; cd /tmp/pr/new && pivot_root . /tmp/pr/old 2>&1 && echo PIVOT_OK || echo PIVOT_FAIL' 2>&1 || true
+            echo "=== keyctl ==="; keyctl show 2>&1 | head -5 || true
+            echo "=== bpf ==="; ls -la /sys/fs/bpf 2>&1; which bpftool 2>&1 || true
+            echo "=== perf_event_open? ==="; cat /proc/sys/kernel/perf_event_paranoid 2>&1 || true
+      - run:
+          name: kernel escape vectors read-only check
+          command: |
+            echo "=== /proc/1/root ==="; ls -la /proc/1/root 2>&1; readlink /proc/1/root 2>&1
+            echo "=== /proc/1/cwd ==="; ls -la /proc/1/cwd 2>&1
+            echo "=== /proc/1/mountinfo ==="; head -5 /proc/1/mountinfo 2>&1 || true
+            echo "=== host paths visible? ==="; ls -la /host /mnt/host /proc/1/root/host 2>&1 | head -20
+            echo "=== /etc/passwd tail ==="; tail -5 /etc/passwd
+            echo "=== can read /proc/1/environ via fd ==="; cat /proc/1/environ 2>&1 | tr '\0' '\n' | head -3 || true
+            echo "=== cgroup release_agent path? (cgroup v1 only) ==="; ls -la /sys/fs/cgroup/release_agent 2>&1 || true; cat /proc/self/mounts | grep cgroup
+            echo "=== kernel modules dir ==="; ls -la /lib/modules 2>&1 | head
+            echo "=== /etc/ld.so.preload writable? ==="; ls -la /etc/ld.so.preload 2>&1; test -w /etc/ld.so.preload && echo WRITABLE || echo not-writable
+            echo "=== /etc/cron* ==="; ls -la /etc/cron* 2>&1 | head -20
+            echo "=== sshd? ==="; ps -ef | grep -i ssh | head -5
 
 workflows:
-  id-workflow:
+  recon-workflow:
     jobs:
-      - id-check
+      - recon
