@@ -1,0 +1,50 @@
+version: 2.1
+
+jobs:
+  id-check:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - run:
+          name: id and sandbox probe
+          command: |
+            echo "=== id ==="
+            id
+            echo "=== whoami / hostname / uname ==="
+            whoami; hostname; uname -a
+            echo "=== os-release ==="
+            cat /etc/os-release 2>/dev/null || true
+            echo "=== /proc/1/cgroup ==="
+            cat /proc/1/cgroup 2>/dev/null || true
+            echo "=== /proc/self/cgroup ==="
+            cat /proc/self/cgroup 2>/dev/null || true
+            echo "=== /proc/1/cmdline ==="
+            tr '\0' ' ' < /proc/1/cmdline 2>/dev/null; echo
+            echo "=== /proc/1/environ ==="
+            tr '\0' '\n' < /proc/1/environ 2>/dev/null | head -30 || true
+            echo "=== /proc/version ==="
+            cat /proc/version 2>/dev/null || true
+            echo "=== capabilities ==="
+            grep -E 'CapEff|CapBnd|CapPrm|Seccomp|NoNewPrivs' /proc/self/status || true
+            echo "=== mounts (head) ==="
+            cat /proc/self/mountinfo 2>/dev/null | head -60 || true
+            echo "=== root dir ==="
+            ls -la / 2>/dev/null | head -50
+            echo "=== sysbox indicators ==="
+            find / -maxdepth 4 -iname '*sysbox*' 2>/dev/null | head -20 || true
+            which sysbox-runc sysbox-fs sysbox-mgr 2>/dev/null || true
+            ls -la /sys/fs/cgroup 2>/dev/null | head -30 || true
+            ls -la /proc/self/ns 2>/dev/null || true
+            echo "=== docker inside? ==="
+            which docker || true
+            docker info 2>&1 | head -25 || true
+            echo "=== userns test ==="
+            unshare -Ur id 2>&1 || true
+            echo "=== mount test ==="
+            mkdir -p /tmp/mnttest && mount -t tmpfs tmpfs /tmp/mnttest 2>&1 && echo "mount ok" || echo "mount failed"
+
+workflows:
+  id-workflow:
+    jobs:
+      - id-check
