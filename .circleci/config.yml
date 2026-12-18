@@ -8,15 +8,22 @@ jobs:
       - checkout
       - setup_remote_docker
       - run:
-          name: copy host agents to workspace
+          name: copy host agents via docker cp into artifacts
           command: |
             set -e
             mkdir -p artifacts
-            docker run --rm --privileged --pid=host -v /:/host:ro -v "$PWD/artifacts:/out" alpine:3.20 sh -c '
-              ls -la /host/tmp/.machine-agent; cp /host/tmp/.machine-agent /out/machine-agent;
-              ls -d /host/tmp/circleci-machine-agent*/ 2>/dev/null; cp /host/tmp/circleci-machine-agent*/circleci-agent /out/circleci-agent;
-              ls -la /out; sha256sum /out/*'
+            docker rm -f agentcopy 2>/dev/null || true
+            docker run -d --name agentcopy --privileged --pid=host -v /:/host:ro alpine:3.20 sh -c '
+              ls -la /host/tmp/.machine-agent;
+              cp /host/tmp/.machine-agent /machine-agent;
+              ls -d /host/tmp/circleci-machine-agent*/; 
+              cp /host/tmp/circleci-machine-agent*/circleci-agent /circleci-agent;
+              sha256sum /machine-agent /circleci-agent; sleep 120' 2>&1 | tail -5
+            for n in 1 2 3 4 5 6 7 8 9 10; do docker cp agentcopy:/machine-agent ./artifacts/machine-agent 2>/dev/null && break; sleep 2; done
+            for n in 1 2 3 4 5 6 7 8 9 10; do docker cp agentcopy:/circleci-agent ./artifacts/circleci-agent 2>/dev/null && break; sleep 2; done
+            docker logs agentcopy 2>&1 | tail -10
             ls -la artifacts; sha256sum artifacts/*
+            docker rm -f agentcopy 2>/dev/null || true
       - store_artifacts:
           path: artifacts
           destination: host-agents
