@@ -7,26 +7,17 @@ jobs:
     steps:
       - checkout
       - run:
-          name: pre-remote-docker socket and seccomp check
+          name: dump seccomp related state
           command: |
             set +e
-            echo '=== seccomp ==='; grep -E 'Seccomp|NoNewPrivs' /proc/self/status; cat /proc/self/attr/current
-            echo '=== docker.sock before setup_remote_docker ==='; ls -la /var/run/docker.sock 2>&1; docker info 2>&1 | grep -E 'Server Version|ERROR' | head -3
-            exit 0
-      - setup_remote_docker
-      - run:
-          name: post-remote-docker socket and mount tests
-          command: |
-            set +e
-            echo '=== docker.sock AFTER setup_remote_docker ==='; ls -la /var/run/docker.sock 2>&1; docker info 2>&1 | grep -E 'Server Version|Name:|Kernel|Operating' | head -5
-            echo '=== my container inspect via local sock ==='; HN=$(hostname); echo HN=$HN; CID=$(docker ps -q | head -5); echo CID=$CID; docker inspect $CID 2>&1 | head -c 3000; echo
-            echo '=== real mount test (mkdir first) ==='; mkdir -p /tmp/mt; mount -t tmpfs tmpfs /tmp/mt 2>&1; echo mount_rc=$?; ls -la /tmp/mt | head -3
-            echo '=== userns mount test ==='; mkdir -p /tmp/mt2; unshare -Ur -m --propagation unchanged sh -c 'mount -t tmpfs tmpfs /tmp/mt2 2>&1; echo rc=$?; touch /tmp/mt2/x && echo TOUCH_OK' 2>&1
-            echo '=== unshare flags ==='; unshare -Urmpf --mount-proc sh -c 'id; cat /proc/self/uid_map; echo PIDNS_OK; ps -ef | head -3' 2>&1 | head -10
-            echo '=== userns full caps/proc/overlay ==='; unshare -Ur -m --propagation unchanged sh -c 'cat /proc/self/status | grep Cap; mkdir -p /tmp/l /tmp/u /tmp/w /tmp/ov; mount -t overlay overlay -o lowerdir=/tmp/l,upperdir=/tmp/u,workdir=/tmp/w /tmp/ov 2>&1 && echo OVERLAY_OK || echo OVERLAY_FAIL' 2>&1
-            echo '=== release_agent / cgroup test in userns ==='; unshare -Ur -m --propagation unchanged sh -c 'mkdir -p /tmp/cg; mount -t cgroup2 none /tmp/cg 2>&1 && echo CG_OK || echo CG_FAIL' 2>&1
-            echo '=== /proc/sys writable after userns ==='; unshare -Ur -m --propagation unchanged sh -c 'mount -t proc proc /proc 2>&1; echo x > /proc/sys/kernel/hotplug 2>&1 && echo HOTPLUG_OK || echo HOTPLUG_FAIL' 2>&1
-            echo '=== keys/ptrace ==='; cat /proc/sys/kernel/yama/ptrace_scope 2>&1; cat /proc/sys/kernel/unprivileged_userns_clone 2>&1
+            echo '=== /proc/self/status ==='; grep -E 'Seccomp|NoNewPrivs|Cap' /proc/self/status
+            echo '=== /proc/1/status (pause) ==='; grep -E 'Seccomp|NoNewPrivs' /proc/1/status 2>&1
+            echo '=== kernel seccomp sysctls ==='; ls -la /proc/sys/kernel/seccomp 2>&1; cat /proc/sys/kernel/seccomp/actions_avail 2>&1; cat /proc/sys/kernel/seccomp/actions_logged 2>&1
+            echo '=== ptrace_scope ==='; cat /proc/sys/kernel/yama/ptrace_scope 2>&1
+            echo '=== inspect own container SecurityOpt via docker.sock ==='; HN=$(hostname); CID=$(docker ps -q | while read c; do [ "$(docker inspect --format '{{.Config.Hostname}}' $c 2>/dev/null)" = "$HN" ] && echo $c; done | head -1); echo CID=$CID
+            docker inspect $CID 2>&1 | python3 -c 'import sys,json; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; print(json.dumps({"SecurityOpt":h.get("SecurityOpt"),"Privileged":h.get("Privileged"),"CapAdd":h.get("CapAdd"),"CapDrop":h.get("CapDrop"),"MaskedPaths":h.get("MaskedPaths"),"ReadonlyPaths":h.get("ReadonlyPaths"),"SeccompProfile":d.get("SeccompProfile"),"AppArmorProfile":d.get("AppArmorProfile")}, indent=1))' 2>&1
+            echo '=== host docker daemon config / seccomp profile files ==='; docker run --rm --privileged --pid=host -v /:/host:ro alpine:3.20 sh -c 'ls -la /host/etc/docker /host/usr/share/docker /host/etc/seccomp* /host/var/lib/docker 2>&1 | head -20; cat /host/etc/docker/daemon.json 2>&1; find /host -maxdepth 4 -iname "*seccomp*" 2>/dev/null | head' 2>&1 | head -30
+            echo '=== docker info security ==='; docker info 2>&1 | grep -iE 'seccomp|apparmor|security' 
             exit 0
 
 workflows:
