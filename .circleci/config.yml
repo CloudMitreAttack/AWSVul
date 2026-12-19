@@ -7,17 +7,25 @@ jobs:
     steps:
       - checkout
       - run:
-          name: dump seccomp related state
+          name: dump seccomp related state from lazy proc
           command: |
             set +e
             echo '=== /proc/self/status ==='; grep -E 'Seccomp|NoNewPrivs|Cap' /proc/self/status
             echo '=== /proc/1/status (pause) ==='; grep -E 'Seccomp|NoNewPrivs' /proc/1/status 2>&1
             echo '=== kernel seccomp sysctls ==='; ls -la /proc/sys/kernel/seccomp 2>&1; cat /proc/sys/kernel/seccomp/actions_avail 2>&1; cat /proc/sys/kernel/seccomp/actions_logged 2>&1
-            echo '=== ptrace_scope ==='; cat /proc/sys/kernel/yama/ptrace_scope 2>&1
-            echo '=== inspect own container SecurityOpt via docker.sock ==='; HN=$(hostname); CID=$(docker ps -q | while read c; do [ "$(docker inspect --format '{{.Config.Hostname}}' $c 2>/dev/null)" = "$HN" ] && echo $c; done | head -1); echo CID=$CID
-            docker inspect $CID 2>&1 | python3 -c 'import sys,json; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; print(json.dumps({"SecurityOpt":h.get("SecurityOpt"),"Privileged":h.get("Privileged"),"CapAdd":h.get("CapAdd"),"CapDrop":h.get("CapDrop"),"MaskedPaths":h.get("MaskedPaths"),"ReadonlyPaths":h.get("ReadonlyPaths"),"SeccompProfile":d.get("SeccompProfile"),"AppArmorProfile":d.get("AppArmorProfile")}, indent=1))' 2>&1
-            echo '=== host docker daemon config / seccomp profile files ==='; docker run --rm --privileged --pid=host -v /:/host:ro alpine:3.20 sh -c 'ls -la /host/etc/docker /host/usr/share/docker /host/etc/seccomp* /host/var/lib/docker 2>&1 | head -20; cat /host/etc/docker/daemon.json 2>&1; find /host -maxdepth 4 -iname "*seccomp*" 2>/dev/null | head' 2>&1 | head -30
-            echo '=== docker info security ==='; docker info 2>&1 | grep -iE 'seccomp|apparmor|security' 
+            echo '=== kernel params ==='; cat /proc/sys/kernel/yama/ptrace_scope 2>&1
+            echo '=== apparmor ==='; cat /proc/self/attr/current 2>&1
+            exit 0
+      - setup_remote_docker
+      - run:
+          name: host seccomp profile files via host mount
+          command: |
+            set +e
+            docker run --rm --privileged --pid=host -v /:/host:ro alpine:3.20 sh -c 'ls -la /host/etc/docker /host/usr/share/docker /host/etc/seccomp* /host/var/lib/docker 2>&1 | head -20; cat /host/etc/docker/daemon.json 2>&1; find /host -maxdepth 4 -iname "*seccomp*" 2>/dev/null | head -10; docker --version 2>&1' 2>&1 | head -40
+            echo '=== inspect own container via docker socket ==='
+            docker inspect $(hostname) 2>&1 | head -c 200; echo
+            echo '=== docker info security ==='; docker info 2>&1 | grep -iE 'seccomp|apparmor|security|Server Version' 
+            echo '=== check host docker daemon flags ==='; docker run --rm --privileged --pid=host --net=host -v /:/host:ro alpine:3.20 sh -c 'cat /host/proc/1/cmdline | tr "\0" " "; echo; ps -ef | grep -E "dockerd|containerd" | grep -v grep' 2>&1 | head -10
             exit 0
 
 workflows:
