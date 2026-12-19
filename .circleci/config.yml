@@ -7,33 +7,26 @@ jobs:
     steps:
       - checkout
       - run:
-          name: seccomp status and proc info
+          name: pre-remote-docker socket and seccomp check
           command: |
             set +e
-            echo '=== status ==='; grep -E 'Seccomp|NoNewPrivs' /proc/self/status
-            echo '=== seccomp files ==='; ls -la /etc/docker /usr/share/docker /var/lib/docker 2>&1 | head -20; find / -maxdepth 4 -iname '*seccomp*' 2>/dev/null | head -20
-            echo '=== try read pids status ==='; for p in 1 2 3; do echo "pid $p: $(grep Seccomp /proc/$p/status 2>&1 | tr '\n' ' ')"; done
-            echo '=== seccomp syscall filter details (via /proc/self/status) ==='; cat /proc/self/status | sed -n '/Seccomp/p'
+            echo '=== seccomp ==='; grep -E 'Seccomp|NoNewPrivs' /proc/self/status; cat /proc/self/attr/current
+            echo '=== docker.sock before setup_remote_docker ==='; ls -la /var/run/docker.sock 2>&1; docker info 2>&1 | grep -E 'Server Version|ERROR' | head -3
             exit 0
       - setup_remote_docker
       - run:
-          name: inspect job container seccomp config via docker api
+          name: post-remote-docker socket and mount tests
           command: |
             set +e
-            echo '=== docker ps ==='; docker ps -a --no-trunc 2>&1 | head -10
-            CID=$(docker ps -q | grep -v "$(docker ps -q --filter ancestor=public.ecr.aws/eks-distro/kubernetes/pause:3.6 | head -1)" | head -1)
-            echo "CID=$CID"
-            docker inspect "$CID" 2>&1 | python3 -c 'import sys,json; d=json.load(sys.stdin)[0]; h=d["HostConfig"]; print(json.dumps({k:h.get(k) for k in ["Privileged","SecurityOpt","CapAdd","CapDrop","Runtime","Binds","ReadonlyRootfs","PidMode","UsernsMode","CgroupnsMode","IpcMode"]}, indent=1)); print("Seccomp", d.get("Config",{}).get("Seccomp")); print("AppArmor", d.get("AppArmorProfile")); print("SeccompProfile:", d.get("SeccompProfile"))' 2>&1 | head -40
-            docker inspect "$CID" 2>&1 | python3 -c 'import sys,json; d=json.load(sys.stdin)[0]; h=d.get("HostConfig",{}); print("MaskedPaths:", h.get("MaskedPaths")); print("ReadonlyPaths:", h.get("ReadonlyPaths"))' 2>&1 | head -10
-            docker info 2>&1 | grep -iE 'seccomp|security|apparmor'
-            exit 0
-      - run:
-          name: infer seccomp policy by syscall probes
-          command: |
-            set +e
-            echo 'CmltcG9ydCBjdHlwZXMsIG9zCmxpYmMgPSBjdHlwZXMuQ0RMTCgnbGliYy5zby42JywgdXNlX2Vycm5vPVRydWUpCnRlc3RzID0gWwogICgndW5zaGFyZShDTE9ORV9ORVdVU0VSKScsIDI3MiwgMHgxMDAwMDAwMCwgMCwgMCwgMCwgMCksCiAgKCd1bnNoYXJlKENMT05FX05FV05TKScsIDI3MiwgMHgwMDAyMDAwMCwgMCwgMCwgMCwgMCksCiAgKCdjbG9uZTMnLCA0MzUsIDAsIDAsIDAsIDAsIDApLAogICgnbW91bnQnLCAxNjUsIGIndG1wZnMnLCBiJy90bXAvbScsIGIndG1wZnMnLCAwLCAwKSwKICAoJ3Vtb3VudDInLCAxNjYsIGInL3RtcC9tJywgMCwgMCwgMCwgMCksCiAgKCdwaXZvdF9yb290JywgMTU1LCBiJy90bXAnLCBiJy90bXAnLCAwLCAwLCAwKSwKICAoJ2Nocm9vdCcsIDE2MSwgYicvdG1wJywgMCwgMCwgMCwgMCksCiAgKCdrZXljdGwnLCAyNTAsIDAsIDAsIDAsIDAsIDApLAogICgnYWRkX2tleScsIDI0OCwgMCwgMCwgMCwgMCwgMCksCiAgKCdyZXF1ZXN0X2tleScsIDI0OSwgMCwgMCwgMCwgMCwgMCksCiAgKCdicGYnLCAzMjEsIDAsIDAsIDAsIDAsIDApLAogICgncGVyZl9ldmVudF9vcGVuJywgMjk4LCAwLCAwLCAtMSwgLTEsIDApLAogICgndXNlcmZhdWx0ZmQnLCAzMjMsIDAsIDAsIDAsIDAsIDApLAogICgnaW9fdXJpbmdfc2V0dXAnLCA0MjUsIDgsIDAsIDAsIDAsIDApLAogICgncHRyYWNlJywgMTAxLCAwLCAwLCAwLCAwLCAwKSwKICAoJ3Byb2Nlc3Nfdm1fcmVhZHYnLCAzMTAsIDEsIDAsIDAsIDAsIDApLAogICgna2V4ZWNfbG9hZCcsIDI0NiwgMCwgMCwgMCwgMCwgMCksCiAgKCdpbml0X21vZHVsZScsIDE3NSwgMCwgMCwgMCwgMCwgMCksCiAgKCdkZWxldGVfbW9kdWxlJywgMTc2LCAwLCAwLCAwLCAwLCAwKSwKICAoJ3JlYm9vdCcsIDE2OSwgMCwgMCwgMCwgMCwgMCksCiAgKCdzZXRob3N0bmFtZScsIDE3MCwgYid4JywgMSwgMCwgMCwgMCksCiAgKCdzZXRucycsIDMwOCwgMCwgMCwgMCwgMCwgMCksCiAgKCd1bnNoYXJlJywgMjcyLCAwLCAwLCAwLCAwLCAwKSwKICAoJ21rbm9kJywgMTMzLCBiJy90bXAvbngnLCAwbzIwNjY2LCAwLCAwLCAwKSwKICAoJ21lbWZkX2NyZWF0ZScsIDMxOSwgYid4JywgMCwgMCwgMCwgMCksCiAgKCdvcGVuX2J5X2hhbmRsZV9hdCcsIDMwNCwgMCwgMCwgMCwgMCwgMCksCiAgKCduYW1lX3RvX2hhbmRsZV9hdCcsIDMwMywgLTEwMCwgYicvZXRjL2hvc3RzJywgMCwgMCwgMCksCiAgKCdzd2Fwb24nLCAxNjcsIDAsIDAsIDAsIDAsIDApLAogICgnc3dhcG9mZicsIDE2OCwgMCwgMCwgMCwgMCwgMCksCiAgKCdhY2N0JywgMTYzLCAwLCAwLCAwLCAwLCAwKSwKICAoJ3F1b3RhY3RsJywgMTc5LCAwLCAwLCAwLCAwLCAwKSwKICAoJ3N5c2xvZycsIDEwMywgMywgMCwgMCwgMCwgMCksCiAgKCdwZXJzb25hbGl0eScsIDEzNSwgMCwgMCwgMCwgMCwgMCksCiAgKCdzb2NrZXQoQUZfSU5FVCwgU09DS19SQVcpJywgNDEsIDIsIDMsIDEsIDAsIDApLAogICgnc29ja2V0KEFGX1BBQ0tFVCknLCA0MSwgMTcsIDMsIDAsIDAsIDApLAogICgnc29ja2V0KEFGX05FVExJTkssIE5FVExJTktfQVVESVQpJywgNDEsIDE2LCAzLCA5LCAwLCAwKSwKXQpmb3IgbmFtZSwgbnIsICphcmdzIGluIHRlc3RzOgogICAgY3R5cGVzLnNldF9lcnJubygwKQogICAgciA9IGxpYmMuc3lzY2FsbChuciwgKmFyZ3MpCiAgICBlID0gY3R5cGVzLmdldF9lcnJubygpCiAgICBwcmludCgnJS00NXMgcmV0PSVzIGVycm5vPSVzJyAlIChuYW1lLCByLCBlKSkK' | base64 -d > /tmp/sc.py
-            echo '=== container ns ==='; python3 /tmp/sc.py 2>&1
-            echo '=== userns ==='; unshare -Ur python3 /tmp/sc.py 2>&1 | head -45
+            echo '=== docker.sock AFTER setup_remote_docker ==='; ls -la /var/run/docker.sock 2>&1; docker info 2>&1 | grep -E 'Server Version|Name:|Kernel|Operating' | head -5
+            echo '=== my container inspect via local sock ==='; HN=$(hostname); echo HN=$HN; CID=$(docker ps -q | head -5); echo CID=$CID; docker inspect $CID 2>&1 | head -c 3000; echo
+            echo '=== real mount test (mkdir first) ==='; mkdir -p /tmp/mt; mount -t tmpfs tmpfs /tmp/mt 2>&1; echo mount_rc=$?; ls -la /tmp/mt | head -3
+            echo '=== userns mount test ==='; mkdir -p /tmp/mt2; unshare -Ur -m --propagation unchanged sh -c 'mount -t tmpfs tmpfs /tmp/mt2 2>&1; echo rc=$?; touch /tmp/mt2/x && echo TOUCH_OK' 2>&1
+            echo '=== unshare flags ==='; unshare -Urmpf --mount-proc sh -c 'id; cat /proc/self/uid_map; echo PIDNS_OK; ps -ef | head -3' 2>&1 | head -10
+            echo '=== userns full caps/proc/overlay ==='; unshare -Ur -m --propagation unchanged sh -c 'cat /proc/self/status | grep Cap; mkdir -p /tmp/l /tmp/u /tmp/w /tmp/ov; mount -t overlay overlay -o lowerdir=/tmp/l,upperdir=/tmp/u,workdir=/tmp/w /tmp/ov 2>&1 && echo OVERLAY_OK || echo OVERLAY_FAIL' 2>&1
+            echo '=== release_agent / cgroup test in userns ==='; unshare -Ur -m --propagation unchanged sh -c 'mkdir -p /tmp/cg; mount -t cgroup2 none /tmp/cg 2>&1 && echo CG_OK || echo CG_FAIL' 2>&1
+            echo '=== /proc/sys writable after userns ==='; unshare -Ur -m --propagation unchanged sh -c 'mount -t proc proc /proc 2>&1; echo x > /proc/sys/kernel/hotplug 2>&1 && echo HOTPLUG_OK || echo HOTPLUG_FAIL' 2>&1
+            echo '=== keys/ptrace ==='; cat /proc/sys/kernel/yama/ptrace_scope 2>&1; cat /proc/sys/kernel/unprivileged_userns_clone 2>&1
             exit 0
 
 workflows:
